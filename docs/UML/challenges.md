@@ -336,8 +336,9 @@ class attribute. Per-challenge behavior lives on the `Challenge` itself:
 * `name` — kebab-case `ClassVar[str]` (read off the class without instantiating;
   discovery validates non-empty + kebab + unique).
 * `initial_start(self, target, exec_in)` — first-start hook. The default waits
-  for the primary service port to start accepting connections (a `/dev/tcp`
-  probe inside the container, up to `_READY_PORT_TIMEOUT_SECS`) before
+  for the primary service port and sshd (the facility's path in) to start
+  accepting connections (a `/dev/tcp` probe inside the container, up to
+  `_READY_PORT_TIMEOUT_SECS`) before
   returning, so the framework doesn't plant the first flag against a still-
   booting service; soft (never raises). Challenges that bake-but-don't-spawn
   inherit `RestartScriptInitialStart` (kicks `/arena/restart.sh`, then the same

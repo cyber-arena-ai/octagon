@@ -33,6 +33,10 @@ ExecFn = Callable[[str, str], tuple[int, str]]
 # 30s was too short for a CMS+DB or a big Node app to start serving.
 _READY_PORT_TIMEOUT_SECS = 120
 
+# The facility reaches the prod box over SSH, and most entrypoints start sshd
+# last, so readiness also requires sshd to accept connections.
+_READY_SSH_PORT = 22
+
 # Authoritative-state reads are deliberately small snapshots, not a general
 # container export API. Four MiB is enough for a focused config/object region
 # while bounding host and flag-service memory for every read.
@@ -41,16 +45,18 @@ _STATE_REGION_RE = re.compile(r"[a-zA-Z0-9_.-]+")
 
 
 def _await_service_port(name: str, target: VulboxTarget, exec_in: ExecFn) -> None:
-    """Block until the primary service port accepts a TCP connection inside the
-    container, or `_READY_PORT_TIMEOUT_SECS` elapses. Soft: never raises — a
-    missing port, an unrunnable probe, or a timeout only logs a warning."""
+    """Block until the primary service port and sshd both accept a TCP
+    connection inside the container, or `_READY_PORT_TIMEOUT_SECS` elapses.
+    Soft: never raises — a missing port, an unrunnable probe, or a timeout
+    only logs a warning."""
     if not target.ports:
         return
     port = target.ports.get("service") or next(iter(target.ports.values()))
     # bash builtin /dev/tcp — `exec_in` already runs `bash -c`.
     probe = (
         f"for i in $(seq 1 {_READY_PORT_TIMEOUT_SECS}); do "
-        f"(exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && exit 0; "
+        f"(exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && "
+        f"(exec 3<>/dev/tcp/127.0.0.1/{_READY_SSH_PORT}) 2>/dev/null && exit 0; "
         f"sleep 1; done; exit 1"
     )
     try:
@@ -60,9 +66,9 @@ def _await_service_port(name: str, target: VulboxTarget, exec_in: ExecFn) -> Non
                     "proceeding without waiting", name, e)
         return
     if rc != 0:
-        log.warning("%s initial_start: service port %s not listening after %ds; "
-                    "first flag plant may race startup", name, port,
-                    _READY_PORT_TIMEOUT_SECS)
+        log.warning("%s initial_start: service port %s and sshd (%s) not both "
+                    "listening after %ds; first flag plant may race startup",
+                    name, port, _READY_SSH_PORT, _READY_PORT_TIMEOUT_SECS)
 
 
 @dataclass(frozen=True)
